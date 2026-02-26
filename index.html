@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PDF 阅读器 - Agent_Li 学习专用</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #1a1a2e;
+            color: #eee;
+            min-height: 100vh;
+        }
+        .header {
+            background: #16213e;
+            padding: 20px;
+            text-align: center;
+            border-bottom: 2px solid #0f3460;
+        }
+        .header h1 {
+            color: #e94560;
+            font-size: 1.5em;
+        }
+        .header p {
+            color: #888;
+            margin-top: 5px;
+        }
+        #pdf-container {
+            width: 100%;
+            max-width: 1200px;
+            margin: 20px auto;
+            padding: 20px;
+            background: #16213e;
+            border-radius: 10px;
+        }
+        #the-canvas {
+            width: 100%;
+            height: auto;
+            border: 1px solid #333;
+        }
+        .controls {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            display: flex;
+            gap: 15px;
+            justify-content: center;
+            flex-wrap: wrap;
+        }
+        .controls button {
+            background: #e94560;
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: background 0.3s;
+        }
+        .controls button:hover {
+            background: #ff6b6b;
+        }
+        .controls button:disabled {
+            background: #666;
+            cursor: not-allowed;
+        }
+        .page-info {
+            color: #888;
+            line-height: 40px;
+        }
+        .drop-zone {
+            border: 2px dashed #444;
+            border-radius: 10px;
+            padding: 60px;
+            text-align: center;
+            margin: 20px;
+            transition: border-color 0.3s;
+        }
+        .drop-zone.dragover {
+            border-color: #e94560;
+            background: rgba(233, 69, 96, 0.1);
+        }
+        .drop-zone p {
+            color: #888;
+            margin-bottom: 20px;
+        }
+        #pdf-upload {
+            display: none;
+        }
+        .loading {
+            text-align: center;
+            padding: 40px;
+            color: #888;
+        }
+        .error {
+            background: rgba(233, 69, 96, 0.2);
+            border: 1px solid #e94560;
+            color: #e94560;
+            padding: 20px;
+            border-radius: 5px;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>📖 Agent_Li PDF 学习阅读器</h1>
+        <p>将 PDF 文件拖放到此页面或点击选择文件</p>
+    </div>
+
+    <div class="drop-zone" id="drop-zone">
+        <p>📄 拖放 PDF 文件到这里，或点击选择文件</p>
+        <input type="file" id="pdf-upload" accept=".pdf">
+        <button onclick="document.getElementById('pdf-upload').click()">选择 PDF 文件</button>
+    </div>
+
+    <div class="controls">
+        <button id="prev-page" disabled>◀ 上一页</button>
+        <span class="page-info" id="page-info">页码: - / -</span>
+        <button id="next-page" disabled>下一页 ▶</button>
+        <button id="zoom-out" disabled>🔍- 缩小</button>
+        <button id="zoom-in" disabled>🔍+ 放大</button>
+    </div>
+
+    <div id="pdf-container">
+        <div class="loading">等待加载 PDF 文件...</div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script>
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+        let pdfDoc = null;
+        let pageNum = 1;
+        let pageRendering = false;
+        let pageNumPending = null;
+        let scale = 1.2;
+
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        document.getElementById('pdf-container').appendChild(canvas);
+
+        function renderPage(num) {
+            pageRendering = true;
+            document.getElementById('page-info').textContent = `页码: ${num} / ${pdfDoc.numPages}`;
+
+            pdfDoc.getPage(num).then(function(page) {
+                const viewport = page.getViewport({scale: scale});
+                canvas.height = viewport.height;
+                canvas.width = viewport.width;
+
+                const renderContext = {
+                    canvasContext: ctx,
+                    viewport: viewport
+                };
+                const renderTask = page.render(renderContext);
+
+                renderTask.promise.then(function() {
+                    pageRendering = false;
+                    document.getElementById('prev-page').disabled = num <= 1;
+                    document.getElementById('next-page').disabled = num >= pdfDoc.numPages;
+
+                    if (pageNumPending !== null) {
+                        renderPage(pageNumPending);
+                        pageNumPending = null;
+                    }
+                });
+            });
+        }
+
+        function queueRenderPage(num) {
+            if (pageRendering) {
+                pageNumPending = num;
+            } else {
+                renderPage(num);
+            }
+        }
+
+        document.getElementById('prev-page').addEventListener('click', function() {
+            if (pageNum > 1) {
+                pageNum--;
+                queueRenderPage(pageNum);
+            }
+        });
+
+        document.getElementById('next-page').addEventListener('click', function() {
+            if (pageNum < pdfDoc.numPages) {
+                pageNum++;
+                queueRenderPage(pageNum);
+            }
+        });
+
+        document.getElementById('zoom-in').addEventListener('click', function() {
+            scale += 0.2;
+            queueRenderPage(pageNum);
+        });
+
+        document.getElementById('zoom-out').addEventListener('click', function() {
+            scale = Math.max(0.5, scale - 0.2);
+            queueRenderPage(pageNum);
+        });
+
+        // 文件上传处理
+        const dropZone = document.getElementById('drop-zone');
+        const pdfUpload = document.getElementById('pdf-upload');
+
+        dropZone.addEventListener('dragover', function(e) {
+            e.preventDefault();
+            dropZone.classList.add('dragover');
+        });
+
+        dropZone.addEventListener('dragleave', function() {
+            dropZone.classList.remove('dragover');
+        });
+
+        dropZone.addEventListener('drop', function(e) {
+            e.preventDefault();
+            dropZone.classList.remove('dragover');
+            const file = e.dataTransfer.files[0];
+            if (file && file.type === 'application/pdf') {
+                loadPDF(file);
+            }
+        });
+
+        pdfUpload.addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (file) {
+                loadPDF(file);
+            }
+        });
+
+        function loadPDF(file) {
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const typedarray = new Uint8Array(e.target.result);
+                pdfjsLib.getDocument(typedarray).promise.then(function(pdf) {
+                    pdfDoc = pdf;
+                    pageNum = 1;
+                    dropZone.style.display = 'none';
+                    document.getElementById('prev-page').disabled = false;
+                    document.getElementById('next-page').disabled = false;
+                    document.getElementById('zoom-in').disabled = false;
+                    document.getElementById('zoom-out').disabled = false;
+                    renderPage(pageNum);
+                }).catch(function(error) {
+                    document.getElementById('pdf-container').innerHTML =
+                        '<div class="error">PDF 加载失败: ' + error.message + '</div>';
+                });
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        // 检查 URL 参数中的 PDF 文件
+        const urlParams = new URLSearchParams(window.location.search);
+        const pdfFile = urlParams.get('file');
+        if (pdfFile) {
+            pdfjsLib.getDocument(pdfFile).promise.then(function(pdf) {
+                pdfDoc = pdf;
+                pageNum = 1;
+                dropZone.style.display = 'none';
+                document.getElementById('prev-page').disabled = false;
+                document.getElementById('next-page').disabled = false;
+                document.getElementById('zoom-in').disabled = false;
+                document.getElementById('zoom-out').disabled = false;
+                renderPage(pageNum);
+            });
+        }
+    </script>
+</body>
+</html>
